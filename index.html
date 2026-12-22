@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Map Online + Cache Area (Jateng / Jabar / Jatim) + GPX</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #map { width: 100%; height: 100%; background: #0b1720; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .hud {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 1000;
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: rgba(15, 23, 42, 0.92); color: #e2e8f0;
+      padding: 9px 11px; border-radius: 10px; border: 1px solid #334155;
+      backdrop-filter: blur(6px);
+    }
+    select, button {
+      background: #1e293b; color: #f8fafc; border: 1px solid #475569;
+      border-radius: 7px; padding: 6px 9px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button.primary { background: #0d9488; border-color: #2dd4bf; }
+    button.gps-on { background: #0284c7; border-color: #7dd3fc; }
+    button.warn { background: #991b1b; border-color: #f87171; }
+    button.amber { background: #92400e; border-color: #fbbf24; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { font-size: 12px; color: #cbd5e1; margin-left: auto; }
+    .progress-wrap {
+      position: fixed; bottom: 12px; left: 12px; right: 12px; z-index: 1000;
+      background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; border-radius: 10px;
+      padding: 8px 12px; color: #e2e8f0; font-size: 12px;
+    }
+    .bar-bg { width: 100%; height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .bar-fill { height: 100%; width: 0%; background: #2dd4bf; transition: width 0.15s ease; }
+    .pos-label {
+      background: rgba(15, 23, 42, 0.9) !important;
+      color: #f8fafc !important;
+      border: 1px solid #facc15 !important;
+      border-radius: 5px !important;
+      padding: 1px 6px !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45) !important;
+      white-space: nowrap;
+    }
+    .pos-label::before { display: none !important; }
+    #gpxInput { display: none; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <select id="areaPreset">
+      <option value="jateng">Jawa Tengah</option>
+      <option value="jabar">Jawa Barat</option>
+      <option value="jatim">Jawa Timur</option>
+      <option value="view">Area Layar Saat Ini</option>
+    </select>
+    <label style="font-size:12px;">DL:
+      <select id="zoomRange">
+        <option value="9-10">z9–z10</option>
+        <option value="9-11" selected>z9–z11</option>
+        <option value="10-12">z10–z12</option>
+      </select>
+    </label>
+    <label style="font-size:12px;">MaxZoom:
+      <select id="optMaxZoom">
+        <option value="17">z17 (Kunci)</option>
+        <option value="19" selected>z19 (Dekat)</option>
+      </select>
+    </label>
+    <label style="font-size:12px;">Mode:
+      <select id="optNativeZoom">
+        <option value="upscale" selected>Upscale z17</option>
+        <option value="strict">Normal (Strict)</option>
+      </select>
+    </label>
+    <button id="btnDownload" class="primary" type="button">Download Cache</button>
+    <button id="btnStop" type="button" disabled>Batal</button>
+    <label style="font-size:12px;">GPX Folder:
+      <select id="gpxFolderSelect">
+        <option value="">-- Pilih GPX --</option>
+      </select>
+    </label>
+    <button id="btnGpx" type="button">Load .GPX</button>
+    <button id="btnClearGpx" class="amber" type="button">Hapus GPX</button>
+    <button id="btnExportGpx" type="button">Export .GPX</button>
+    <button id="btnFocusGps" type="button">Fokus GPS</button>
+    <button id="btnClearCache" class="warn" type="button">Hapus Cache</button>
+    <span id="status" class="status">GPS off • Pilih GPX dari folder atau Load .GPX</span>
+  </div>
+
+  <div class="progress-wrap">
+    <div id="progText">Cache: 0 tile tersimpan • Siap download area</div>
+    <div class="bar-bg"><div id="progFill" class="bar-fill"></div></div>
+  </div>
+
+  <input type="file" id="gpxInput" accept=".gpx,application/gpx+xml,text/xml" />
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const DB_NAME = 'IndoMapTileCacheDB';
+    const STORE_NAME = 'tiles';
+    const GPX_DIR = './GPX';
+    const TRACK_COLORS = [
+      '#10b981', '#38bdf8', '#f59e0b', '#e879f9', '#fb7185',
+      '#a3e635', '#2dd4bf', '#fb923c', '#818cf8', '#f43f5e'
+    ];
+
+    const FOLDER_GPX_FILES = [
+      'andong-gpx.gpx',
+      'argopuro-gpx.gpx',
+      'arjuno-welirang-gpx.gpx',
+      'bismo-gpx.gpx',
+      'butak-gpx.gpx',
+      'kelud-gpx.gpx',
+      'kembang-gpx.gpx',
+      'lawu-gpx.gpx',
+      'merapi-gpx.gpx',
+      'merbabu-gpx.gpx',
+      'prau-gpx.gpx',
+      'rinjani-gpx.gpx',
+      'sindoro-gpx.gpx',
+      'slamet-gpx.gpx',
+      'sumbing-gpx.gpx',
+      'telomoyo-gpx.gpx',
+      'ungaran-gpx.gpx'
+    ];
+
+    const PRESETS = {
+      jateng: { label: 'Jawa Tengah', bounds: [[-8.2, 108.5], [-6.4, 111.7]] },
+      jabar:  { label: 'Jawa Barat',  bounds: [[-7.85, 106.3], [-5.9, 108.85]] },
+      jatim:  { label: 'Jawa Timur',  bounds: [[-8.8, 111.0], [-6.7, 114.65]] }
+    };
+
+    function openTileDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function putTileBlob(key, blob) {
+      const db = await openTileDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(blob, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function getTileBlob(key) {
+      const db = await openTileDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function countCachedTiles() {
+      const db = await openTileDb();
+      return new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).count();
+        req.onsuccess = () => resolve(req.result || 0);
+        req.onerror = () => resolve(0);
+      });
+    }
+
+    async function clearCachedTiles() {
+      const db = await openTileDb();
+      return new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).clear();
+        tx.oncomplete = () => resolve();
+      });
+    }
+
+    const CachedTopoLayer = L.GridLayer.extend({
+      createTile(coords, done) {
+        const tile = document.createElement('img');
+        tile.width = this.getTileSize().x;
+        tile.height = this.getTileSize().y;
+        const key = `topo/${coords.z}/${coords.x}/${coords.y}`;
+        const sub = ['a', 'b', 'c'][(coords.x + coords.y) % 3];
+        const url = `https://${sub}.tile.opentopomap.org/${coords.z}/${coords.x}/${coords.y}.png`;
+
+        getTileBlob(key).then((blob) => {
+          if (blob) {
+            const objUrl = URL.createObjectURL(blob);
+            tile.onload = () => { URL.revokeObjectURL(objUrl); done(null, tile); };
+            tile.onerror = () => { URL.revokeObjectURL(objUrl); done(null, tile); };
+            tile.src = objUrl;
+            return;
+          }
+          fetch(url).then((res) => {
+            if (!res.ok) throw new Error('tile fetch failed');
+            return res.blob();
+          }).then(async (fetchedBlob) => {
+            try { await putTileBlob(key, fetchedBlob); updateCacheStats(); } catch {}
+            const objUrl = URL.createObjectURL(fetchedBlob);
+            tile.onload = () => { URL.revokeObjectURL(objUrl); done(null, tile); };
+            tile.src = objUrl;
+          }).catch(() => {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const g = c.getContext('2d');
+            g.fillStyle = '#0f2922'; g.fillRect(0, 0, 256, 256);
+            g.strokeStyle = 'rgba(167,243,208,0.12)'; g.strokeRect(0, 0, 256, 256);
+            tile.src = c.toDataURL();
+            done(null, tile);
+          });
+        });
+        return tile;
+      }
+    });
+
+    const map = L.map('map', { zoomControl: true, maxZoom: 19 }).setView([-7.46, 110.435], 11);
+    let topoLayer = null;
+
+    function applyZoomOptions() {
+      const maxZoom = parseInt(document.getElementById('optMaxZoom').value, 10);
+      const nativeMode = document.getElementById('optNativeZoom').value;
+      const maxNativeZoom = nativeMode === 'upscale' ? 17 : maxZoom;
+
+      map.setMaxZoom(maxZoom);
+      if (map.getZoom() > maxZoom) map.setZoom(maxZoom);
+
+      if (topoLayer) map.removeLayer(topoLayer);
+      topoLayer = new CachedTopoLayer({ maxZoom, maxNativeZoom }).addTo(map);
+      topoLayer.bringToBack();
+    }
+
+    document.getElementById('optMaxZoom').addEventListener('change', applyZoomOptions);
+    document.getElementById('optNativeZoom').addEventListener('change', applyZoomOptions);
+    applyZoomOptions();
+
+    function distanceMeters(a, b) {
+      const R = 6371000;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(b.lat - a.lat);
+      const dLon = toRad(b.lon - a.lon);
+      const x = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+    }
+
+    function pointToSegmentMeters(pt, a, b) {
+      const latScale = 111320;
+      const lonScale = 111320 * Math.cos((pt.lat * Math.PI) / 180);
+      const px = (pt.lon - a.lon) * lonScale;
+      const py = (pt.lat - a.lat) * latScale;
+      const vx = (b.lon - a.lon) * lonScale;
+      const vy = (b.lat - a.lat) * latScale;
+      const lenSq = vx * vx + vy * vy;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, (px * vx + py * vy) / lenSq)) : 0;
+      const dx = px - t * vx;
+      const dy = py - t * vy;
+      return Math.hypot(dx, dy);
+    }
+
+    function distanceToSegmentMeters(pt, seg) {
+      let best = Infinity;
+      for (let i = 0; i < seg.length - 1; i++) {
+        const d = pointToSegmentMeters(pt, seg[i], seg[i + 1]);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    let gpxLayer = L.layerGroup().addTo(map);
+    let cancelDownload = false;
+    let previewRect = null;
+    let currentGpxRaw = '';
+    let gpxData = { waypoints: [], segments: [] };
+
+    let gpsWatchId = null;
+    let gpsMarker = null;
+    let gpsAccuracyCircle = null;
+
+    function parseGpx(xmlText) {
+      if (!xmlText || !xmlText.trim()) return { waypoints: [], segments: [] };
+      const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+
+      const rawWaypoints = [...doc.querySelectorAll('wpt')].map((w, i) => ({
+        name: w.querySelector('name')?.textContent?.trim() || `Pos ${i + 1}`,
+        lat: parseFloat(w.getAttribute('lat')),
+        lon: parseFloat(w.getAttribute('lon')),
+        ele: parseFloat(w.querySelector('ele')?.textContent || '0')
+      })).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+
+      const segments = [];
+      const trks = [...doc.querySelectorAll('trk')];
+      const sources = trks.length ? trks : [doc];
+
+      for (const trk of sources) {
+        const trkName = trk.querySelector('name')?.textContent?.trim() || `Jalur ${segments.length + 1}`;
+        const segs = [...trk.querySelectorAll('trkseg')];
+        for (const seg of segs) {
+          const pts = [...seg.querySelectorAll('trkpt')].map(p => ({
+            lat: parseFloat(p.getAttribute('lat')),
+            lon: parseFloat(p.getAttribute('lon')),
+            ele: parseFloat(p.querySelector('ele')?.textContent || '0')
+          })).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+
+          let chunk = [];
+          for (const pt of pts) {
+            if (chunk.length && distanceMeters(chunk[chunk.length - 1], pt) > 2000) {
+              if (chunk.length > 1) segments.push({ name: trkName, pts: chunk, waypoints: [] });
+              chunk = [pt];
+            } else {
+              chunk.push(pt);
+            }
+          }
+          if (chunk.length > 1) segments.push({ name: trkName, pts: chunk, waypoints: [] });
+        }
+      }
+
+      const unassigned = [];
+      if (segments.length) {
+        for (const w of rawWaypoints) {
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          segments.forEach((seg, idx) => {
+            const d = distanceToSegmentMeters(w, seg.pts);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = idx;
+            }
+          });
+          if (bestDist <= 1500) segments[bestIdx].waypoints.push(w);
+          else unassigned.push(w);
+        }
+      } else {
+        unassigned.push(...rawWaypoints);
+      }
+
+      return { waypoints: unassigned, segments };
+    }
+
+    function renderGpxOverlay(fit = false) {
+      gpxLayer.clearLayers();
+      const boundsPts = [];
+
+      (gpxData.segments || []).forEach((seg, segIdx) => {
+        const pts = seg.pts || seg;
+        if (!pts.length) return;
+        const color = TRACK_COLORS[segIdx % TRACK_COLORS.length];
+        const latlngs = pts.map(p => [p.lat, p.lon]);
+
+        L.polyline(latlngs, { color: '#0f172a', weight: 6, opacity: 0.45 }).addTo(gpxLayer);
+        L.polyline(latlngs, {
+          color,
+          weight: 3.5,
+          opacity: 0.95,
+          dashArray: segIdx >= TRACK_COLORS.length ? '6 4' : null
+        }).addTo(gpxLayer);
+        boundsPts.push(...latlngs);
+
+        (seg.waypoints || []).forEach((w, posIdx) => {
+          const m = L.circleMarker([w.lat, w.lon], {
+            radius: 5.5,
+            color: '#0f172a',
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 1
+          });
+          const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
+          const offset = posIdx % 2 === 0 ? [10, -2] : [10, 14];
+          m.bindTooltip(`${w.name}${eleTxt}`, {
+            permanent: true,
+            direction: 'right',
+            offset,
+            className: 'pos-label'
+          });
+          m.addTo(gpxLayer);
+          boundsPts.push([w.lat, w.lon]);
+        });
+      });
+
+      (gpxData.waypoints || []).forEach((w) => {
+        const m = L.circleMarker([w.lat, w.lon], {
+          radius: 5.5,
+          color: '#0f172a',
+          weight: 2,
+          fillColor: '#facc15',
+          fillOpacity: 1
+        });
+        const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
+        m.bindTooltip(`${w.name}${eleTxt}`, {
+          permanent: true,
+          direction: 'right',
+          offset: [10, -2],
+          className: 'pos-label'
+        });
+        m.addTo(gpxLayer);
+        boundsPts.push([w.lat, w.lon]);
+      });
+
+      if (fit && boundsPts.length) map.fitBounds(boundsPts, { padding: [50, 50] });
+    }
+
+    function applyGpxText(text, label) {
+      currentGpxRaw = text;
+      gpxData = parseGpx(text);
+      renderGpxOverlay(true);
+      const totalPos =
+        (gpxData.waypoints?.length || 0) +
+        (gpxData.segments || []).reduce((sum, s) => sum + (s.waypoints?.length || 0), 0);
+      document.getElementById('status').textContent =
+        `GPX: ${label} (${gpxData.segments.length} jalur, ${totalPos} pos)`;
+    }
+
+    function initFolderDropdown() {
+      const sel = document.getElementById('gpxFolderSelect');
+      FOLDER_GPX_FILES.forEach((fname) => {
+        const opt = document.createElement('option');
+        opt.value = fname;
+        opt.textContent = fname
+          .replace(/-gpx\.gpx$/i, '')
+          .replace(/\.gpx$/i, '')
+          .replace(/-/g, ' ')
+          .toUpperCase();
+        sel.appendChild(opt);
+      });
+
+      sel.addEventListener('change', async () => {
+        const fname = sel.value;
+        if (!fname) return;
+        const path = `${GPX_DIR}/${encodeURIComponent(fname)}`;
+        try {
+          const res = await fetch(path);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          applyGpxText(text, fname);
+        } catch {
+          document.getElementById('status').textContent =
+            `Gagal fetch ${path} (buka lewat http://localhost:8000/ atau pakai Load .GPX)`;
+        }
+      });
+    }
+
+    function deg2num(lat, lon, z) {
+      const latRad = lat * Math.PI / 180;
+      const n = 2 ** z;
+      const x = Math.floor((lon + 180) / 360 * n);
+      const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+      return { x, y };
+    }
+
+    function getSelectedBounds() {
+      const key = document.getElementById('areaPreset').value;
+      if (key === 'view') {
+        const b = map.getBounds();
+        return [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]];
+      }
+      return PRESETS[key].bounds;
+    }
+
+    async function updateCacheStats() {
+      const total = await countCachedTiles();
+      document.getElementById('progText').textContent = `Cache: ${total} tile tersimpan di browser (bisa dibuka berulang tanpa download ulang)`;
+    }
+
+    document.getElementById('areaPreset').addEventListener('change', () => {
+      const key = document.getElementById('areaPreset').value;
+      if (previewRect) { map.removeLayer(previewRect); previewRect = null; }
+      if (PRESETS[key]) {
+        const b = PRESETS[key].bounds;
+        previewRect = L.rectangle(b, { color: '#2dd4bf', weight: 2, dashArray: '6 4', fillOpacity: 0.06 }).addTo(map);
+        map.fitBounds(b, { padding: [50, 50] });
+      }
+    });
+
+    document.getElementById('btnDownload').addEventListener('click', async () => {
+      const bounds = getSelectedBounds();
+      const [zMin, zMax] = document.getElementById('zoomRange').value.split('-').map(Number);
+      const [[latMin, lonMin], [latMax, lonMax]] = bounds;
+
+      const jobs = [];
+      for (let z = zMin; z <= zMax; z++) {
+        const a = deg2num(latMax, lonMin, z);
+        const b = deg2num(latMin, lonMax, z);
+        for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) {
+          for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) jobs.push({ z, x, y });
+        }
+      }
+
+      if (jobs.length > 2500 && !confirm(`Area ini berisi ~${jobs.length} tile. Lanjut download bertahap?`)) return;
+
+      cancelDownload = false;
+      document.getElementById('btnDownload').disabled = true;
+      document.getElementById('btnStop').disabled = false;
+
+      let done = 0, hits = 0;
+      for (const j of jobs) {
+        if (cancelDownload) break;
+        const key = `topo/${j.z}/${j.x}/${j.y}`;
+        if (await getTileBlob(key)) {
+          hits++;
+        } else {
+          try {
+            const sub = ['a', 'b', 'c'][(j.x + j.y) % 3];
+            const res = await fetch(`https://${sub}.tile.opentopomap.org/${j.z}/${j.x}/${j.y}.png`);
+            if (res.ok) await putTileBlob(key, await res.blob());
+          } catch {}
+          await new Promise(r => setTimeout(r, 120));
+        }
+        done++;
+        const pct = Math.round((done / jobs.length) * 100);
+        document.getElementById('progFill').style.width = `${pct}%`;
+        document.getElementById('progText').textContent = `Download ${done}/${jobs.length} (${pct}%) • Cache hit: ${hits}`;
+      }
+
+      document.getElementById('btnDownload').disabled = false;
+      document.getElementById('btnStop').disabled = true;
+      document.getElementById('status').textContent = cancelDownload ? 'Download dibatalkan' : 'Area tersimpan di cache';
+      updateCacheStats();
+    });
+
+    document.getElementById('btnStop').addEventListener('click', () => { cancelDownload = true; });
+    document.getElementById('btnGpx').addEventListener('click', () => document.getElementById('gpxInput').click());
+
+    document.getElementById('gpxInput').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      if (f.name.toLowerCase().endsWith('.pdf')) {
+        document.getElementById('status').textContent = 'File .pdf bukan GPX. Pilih file .gpx asli.';
+        return;
+      }
+      const text = await f.text();
+      applyGpxText(text, f.name);
+    });
+
+    document.getElementById('btnClearGpx').addEventListener('click', () => {
+      currentGpxRaw = '';
+      gpxData = { waypoints: [], segments: [] };
+      document.getElementById('gpxFolderSelect').value = '';
+      renderGpxOverlay(false);
+      document.getElementById('status').textContent = 'GPX dihapus • Peta bersih';
+    });
+
+    document.getElementById('btnExportGpx').addEventListener('click', () => {
+      if (!currentGpxRaw) {
+        document.getElementById('status').textContent = 'Tidak ada GPX aktif untuk di-export.';
+        return;
+      }
+      const blob = new Blob([currentGpxRaw], { type: 'application/gpx+xml' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = document.getElementById('gpxFolderSelect').value || 'jalur-export.gpx';
+      a.click();
+    });
+
+    document.getElementById('btnFocusGps').addEventListener('click', () => {
+      const btn = document.getElementById('btnFocusGps');
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+        btn.classList.remove('gps-on');
+        btn.textContent = 'Fokus GPS';
+        document.getElementById('status').textContent = 'GPS live dimatikan';
+        return;
+      }
+      if (!navigator.geolocation) {
+        document.getElementById('status').textContent = 'Browser tidak mendukung Geolocation.';
+        return;
+      }
+      btn.classList.add('gps-on');
+      btn.textContent = 'GPS Live: ON';
+      document.getElementById('status').textContent = 'Mencari posisi GPS live...';
+
+      gpsWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude: lat, longitude: lon, accuracy } = pos.coords;
+          const latlng = [lat, lon];
+          if (!gpsMarker) {
+            gpsMarker = L.circleMarker(latlng, {
+              radius: 8, color: '#ffffff', weight: 2.5, fillColor: '#0284c7', fillOpacity: 1
+            }).addTo(map);
+          } else {
+            gpsMarker.setLatLng(latlng);
+          }
+          if (!gpsAccuracyCircle) {
+            gpsAccuracyCircle = L.circle(latlng, {
+              radius: accuracy || 20, color: '#38bdf8', weight: 1, fillColor: '#38bdf8', fillOpacity: 0.15
+            }).addTo(map);
+          } else {
+            gpsAccuracyCircle.setLatLng(latlng).setRadius(accuracy || 20);
+          }
+          map.setView(latlng, Math.max(map.getZoom(), 15), { animate: true });
+          document.getElementById('status').textContent =
+            `GPS Live: ${lat.toFixed(5)}, ${lon.toFixed(5)} (±${Math.round(accuracy || 0)}m)`;
+        },
+        (err) => {
+          btn.classList.remove('gps-on');
+          btn.textContent = 'Fokus GPS';
+          navigator.geolocation.clearWatch(gpsWatchId);
+          gpsWatchId = null;
+          document.getElementById('status').textContent = `GPS gagal: ${err.message}`;
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+      );
+    });
+
+    document.getElementById('btnClearCache').addEventListener('click', async () => {
+      if (!confirm('Hapus semua tile yang sudah di-cache?')) return;
+      await clearCachedTiles();
+      document.getElementById('progFill').style.width = '0%';
+      updateCacheStats();
+    });
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    initFolderDropdown();
+    renderGpxOverlay(false);
+    updateCacheStats();
+  </script>
+</body>
+</html>

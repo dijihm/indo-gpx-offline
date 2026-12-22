@@ -1,0 +1,16 @@
+{
+  "name": "Indo GPX Offline",
+  "short_name": "GPX Offline",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1720",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+      "sizes": "25x41",
+      "type": "image/png"
+    }
+  ]
+}
