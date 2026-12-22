@@ -1,4 +1,4 @@
-const CACHE_NAME = 'indo-gpx-offline-v2';
+const CACHE_NAME = 'indo-gpx-offline-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

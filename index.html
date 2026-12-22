@@ -3,37 +3,66 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Map Online + Cache Area (Jateng / Jabar / Jatim) + GPX</title>
+  <title>Indo GPX Offline</title>
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#0f172a" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body, #map { width: 100%; height: 100%; background: #0b1720; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    .hud {
-      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 1000;
-      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-      background: rgba(15, 23, 42, 0.92); color: #e2e8f0;
-      padding: 9px 11px; border-radius: 10px; border: 1px solid #334155;
+    html, body, #map {
+      width: 100%; height: 100%;
+      background: #0b1720;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    .top-bar {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 1100;
+      display: flex; align-items: center; gap: 6px; pointer-events: none;
+    }
+    .top-bar > * { pointer-events: auto; }
+    .pill {
+      background: rgba(15, 23, 42, 0.94); color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 10px;
+      padding: 7px 10px; font-size: 12px; font-weight: 600;
       backdrop-filter: blur(6px);
     }
+    .status-pill {
+      flex: 1; min-width: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      color: #cbd5e1; font-weight: 500;
+    }
+
+    .hud {
+      position: fixed; top: 54px; left: 10px; right: 10px; z-index: 1050;
+      max-height: calc(100vh - 135px); overflow-y: auto;
+      display: none; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px;
+      background: rgba(15, 23, 42, 0.96); color: #e2e8f0;
+      padding: 11px; border-radius: 12px; border: 1px solid #334155;
+      backdrop-filter: blur(8px);
+    }
+    .hud.open { display: grid; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #94a3b8; }
+
     select, button {
+      width: 100%;
       background: #1e293b; color: #f8fafc; border: 1px solid #475569;
-      border-radius: 7px; padding: 6px 9px; font-size: 12px; font-weight: 600; cursor: pointer;
+      border-radius: 8px; padding: 8px 9px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     button.primary { background: #0d9488; border-color: #2dd4bf; }
     button.gps-on { background: #0284c7; border-color: #7dd3fc; }
     button.warn { background: #991b1b; border-color: #f87171; }
     button.amber { background: #92400e; border-color: #fbbf24; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .status { font-size: 12px; color: #cbd5e1; margin-left: auto; }
+
     .progress-wrap {
-      position: fixed; bottom: 12px; left: 12px; right: 12px; z-index: 1000;
-      background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; border-radius: 10px;
-      padding: 8px 12px; color: #e2e8f0; font-size: 12px;
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 1000;
+      background: rgba(15, 23, 42, 0.94); border: 1px solid #334155; border-radius: 10px;
+      padding: 8px 11px; color: #e2e8f0; font-size: 11.5px;
+      backdrop-filter: blur(6px);
     }
-    .bar-bg { width: 100%; height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .bar-bg { width: 100%; height: 7px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-top: 5px; }
     .bar-fill { height: 100%; width: 0%; background: #2dd4bf; transition: width 0.15s ease; }
+
     .pos-label {
       background: rgba(15, 23, 42, 0.9) !important;
       color: #f8fafc !important;
@@ -47,52 +76,82 @@
     }
     .pos-label::before { display: none !important; }
     #gpxInput { display: none; }
+
+    @media (min-width: 900px) {
+      .hud { max-width: 440px; right: auto; }
+    }
   </style>
 </head>
 <body>
-  <div class="hud">
-    <select id="areaPreset">
-      <option value="jateng">Jawa Tengah</option>
-      <option value="jabar">Jawa Barat</option>
-      <option value="jatim">Jawa Timur</option>
-      <option value="view">Area Layar Saat Ini</option>
-    </select>
-    <label style="font-size:12px;">DL:
+  <div class="top-bar">
+    <button id="btnToggleHud" class="pill" type="button" style="width:auto;">Menu</button>
+    <button id="btnQuickGps" class="pill" type="button" style="width:auto;">GPS</button>
+    <div id="status" class="pill status-pill">Siap • Pilih GPX</div>
+  </div>
+
+  <div id="hud" class="hud">
+    <div class="field">
+      <span>GPX Folder (Auto)</span>
+      <select id="gpxFolderSelect">
+        <option value="">-- Pilih GPX --</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>Daftar GPX</span>
+      <button id="btnRefreshGpx" type="button">Refresh Daftar</button>
+    </div>
+    <div class="field">
+      <span>File Lokal</span>
+      <button id="btnGpx" type="button">Load .GPX</button>
+    </div>
+    <div class="field">
+      <span>Jalur Aktif</span>
+      <div style="display:flex;gap:6px;">
+        <button id="btnClearGpx" class="amber" type="button">Hapus</button>
+        <button id="btnExportGpx" type="button">Export</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <span>Area Cache</span>
+      <select id="areaPreset">
+        <option value="jateng">Jawa Tengah</option>
+        <option value="jabar">Jawa Barat</option>
+        <option value="jatim">Jawa Timur</option>
+        <option value="view">Area Layar Saat Ini</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>Zoom Download</span>
       <select id="zoomRange">
         <option value="9-10">z9–z10</option>
         <option value="9-11" selected>z9–z11</option>
         <option value="10-12">z10–z12</option>
       </select>
-    </label>
-    <label style="font-size:12px;">MaxZoom:
+    </div>
+    <div class="field">
+      <span>MaxZoom</span>
       <select id="optMaxZoom">
         <option value="17">z17 (Kunci)</option>
         <option value="19" selected>z19 (Dekat)</option>
       </select>
-    </label>
-    <label style="font-size:12px;">Mode:
+    </div>
+    <div class="field">
+      <span>Mode Tile</span>
       <select id="optNativeZoom">
         <option value="upscale" selected>Upscale z17</option>
         <option value="strict">Normal (Strict)</option>
       </select>
-    </label>
+    </div>
+
     <button id="btnDownload" class="primary" type="button">Download Cache</button>
     <button id="btnStop" type="button" disabled>Batal</button>
-    <label style="font-size:12px;">GPX Folder:
-      <select id="gpxFolderSelect">
-        <option value="">-- Pilih GPX --</option>
-      </select>
-    </label>
-    <button id="btnGpx" type="button">Load .GPX</button>
-    <button id="btnClearGpx" class="amber" type="button">Hapus GPX</button>
-    <button id="btnExportGpx" type="button">Export .GPX</button>
     <button id="btnFocusGps" type="button">Fokus GPS</button>
     <button id="btnClearCache" class="warn" type="button">Hapus Cache</button>
-    <span id="status" class="status">GPS off • Pilih GPX dari folder atau Load .GPX</span>
   </div>
 
   <div class="progress-wrap">
-    <div id="progText">Cache: 0 tile tersimpan • Siap download area</div>
+    <div id="progText">Cache: 0 tile tersimpan</div>
     <div class="bar-bg"><div id="progFill" class="bar-fill"></div></div>
   </div>
 
@@ -109,24 +168,12 @@
       '#a3e635', '#2dd4bf', '#fb923c', '#818cf8', '#f43f5e'
     ];
 
-    const FOLDER_GPX_FILES = [
-      'andong-gpx.gpx',
-      'argopuro-gpx.gpx',
-      'arjuno-welirang-gpx.gpx',
-      'bismo-gpx.gpx',
-      'butak-gpx.gpx',
-      'kelud-gpx.gpx',
-      'kembang-gpx.gpx',
-      'lawu-gpx.gpx',
-      'merapi-gpx.gpx',
-      'merbabu-gpx.gpx',
-      'prau-gpx.gpx',
-      'rinjani-gpx.gpx',
-      'sindoro-gpx.gpx',
-      'slamet-gpx.gpx',
-      'sumbing-gpx.gpx',
-      'telomoyo-gpx.gpx',
-      'ungaran-gpx.gpx'
+    const FALLBACK_GPX_FILES = [
+      'andong-gpx.gpx', 'argopuro-gpx.gpx', 'arjuno-welirang-gpx.gpx',
+      'bismo-gpx.gpx', 'butak-gpx.gpx', 'kelud-gpx.gpx', 'kembang-gpx.gpx',
+      'lawu-gpx.gpx', 'merapi-gpx.gpx', 'merbabu-gpx.gpx', 'prau-gpx.gpx',
+      'rinjani-gpx.gpx', 'sindoro-gpx.gpx', 'slamet-gpx.gpx', 'sumbing-gpx.gpx',
+      'telomoyo-gpx.gpx', 'ungaran-gpx.gpx'
     ];
 
     const PRESETS = {
@@ -332,10 +379,7 @@
           let bestDist = Infinity;
           segments.forEach((seg, idx) => {
             const d = distanceToSegmentMeters(w, seg.pts);
-            if (d < bestDist) {
-              bestDist = d;
-              bestIdx = idx;
-            }
+            if (d < bestDist) { bestDist = d; bestIdx = idx; }
           });
           if (bestDist <= 1500) segments[bestIdx].waypoints.push(w);
           else unassigned.push(w);
@@ -358,51 +402,31 @@
         const latlngs = pts.map(p => [p.lat, p.lon]);
 
         L.polyline(latlngs, { color: '#0f172a', weight: 6, opacity: 0.45 }).addTo(gpxLayer);
-        L.polyline(latlngs, {
-          color,
-          weight: 3.5,
-          opacity: 0.95,
-          dashArray: segIdx >= TRACK_COLORS.length ? '6 4' : null
-        }).addTo(gpxLayer);
+        L.polyline(latlngs, { color, weight: 3.5, opacity: 0.95 }).addTo(gpxLayer);
         boundsPts.push(...latlngs);
 
         (seg.waypoints || []).forEach((w, posIdx) => {
           const m = L.circleMarker([w.lat, w.lon], {
-            radius: 5.5,
-            color: '#0f172a',
-            weight: 2,
-            fillColor: color,
-            fillOpacity: 1
+            radius: 5.5, color: '#0f172a', weight: 2, fillColor: color, fillOpacity: 1
           });
           const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
-          const offset = posIdx % 2 === 0 ? [10, -2] : [10, 14];
           m.bindTooltip(`${w.name}${eleTxt}`, {
-            permanent: true,
-            direction: 'right',
-            offset,
+            permanent: true, direction: 'right',
+            offset: posIdx % 2 === 0 ? [10, -2] : [10, 14],
             className: 'pos-label'
-          });
-          m.addTo(gpxLayer);
+          }).addTo(gpxLayer);
           boundsPts.push([w.lat, w.lon]);
         });
       });
 
       (gpxData.waypoints || []).forEach((w) => {
         const m = L.circleMarker([w.lat, w.lon], {
-          radius: 5.5,
-          color: '#0f172a',
-          weight: 2,
-          fillColor: '#facc15',
-          fillOpacity: 1
+          radius: 5.5, color: '#0f172a', weight: 2, fillColor: '#facc15', fillOpacity: 1
         });
         const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
         m.bindTooltip(`${w.name}${eleTxt}`, {
-          permanent: true,
-          direction: 'right',
-          offset: [10, -2],
-          className: 'pos-label'
-        });
-        m.addTo(gpxLayer);
+          permanent: true, direction: 'right', offset: [10, -2], className: 'pos-label'
+        }).addTo(gpxLayer);
         boundsPts.push([w.lat, w.lon]);
       });
 
@@ -416,23 +440,34 @@
       const totalPos =
         (gpxData.waypoints?.length || 0) +
         (gpxData.segments || []).reduce((sum, s) => sum + (s.waypoints?.length || 0), 0);
-      document.getElementById('status').textContent =
-        `GPX: ${label} (${gpxData.segments.length} jalur, ${totalPos} pos)`;
+      document.getElementById('status').textContent = `${label} • ${gpxData.segments.length} jalur, ${totalPos} pos`;
+    }
+
+    async function loadFolderIndex() {
+      const sel = document.getElementById('gpxFolderSelect');
+      const prev = sel.value;
+      let files = FALLBACK_GPX_FILES;
+
+      try {
+        const res = await fetch(`${GPX_DIR}/index.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length) files = data;
+        }
+      } catch {}
+
+      sel.innerHTML = '<option value="">-- Pilih GPX --</option>';
+      [...new Set(files)].sort().forEach((fname) => {
+        const opt = document.createElement('option');
+        opt.value = fname;
+        opt.textContent = fname.replace(/-gpx\.gpx$/i, '').replace(/\.gpx$/i, '').replace(/-/g, ' ').toUpperCase();
+        sel.appendChild(opt);
+      });
+      if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
     }
 
     function initFolderDropdown() {
       const sel = document.getElementById('gpxFolderSelect');
-      FOLDER_GPX_FILES.forEach((fname) => {
-        const opt = document.createElement('option');
-        opt.value = fname;
-        opt.textContent = fname
-          .replace(/-gpx\.gpx$/i, '')
-          .replace(/\.gpx$/i, '')
-          .replace(/-/g, ' ')
-          .toUpperCase();
-        sel.appendChild(opt);
-      });
-
       sel.addEventListener('change', async () => {
         const fname = sel.value;
         if (!fname) return;
@@ -440,14 +475,29 @@
         try {
           const res = await fetch(path);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          applyGpxText(text, fname);
+          applyGpxText(await res.text(), fname);
+          closeHudOnMobile();
         } catch {
-          document.getElementById('status').textContent =
-            `Gagal fetch ${path} (buka lewat http://localhost:8000/ atau pakai Load .GPX)`;
+          document.getElementById('status').textContent = `Gagal fetch ${path}`;
         }
       });
+      loadFolderIndex();
     }
+
+    function closeHudOnMobile() {
+      if (window.innerWidth < 900) {
+        document.getElementById('hud').classList.remove('open');
+      }
+    }
+
+    document.getElementById('btnToggleHud').addEventListener('click', () => {
+      document.getElementById('hud').classList.toggle('open');
+    });
+
+    document.getElementById('btnRefreshGpx').addEventListener('click', async () => {
+      await loadFolderIndex();
+      document.getElementById('status').textContent = 'Daftar GPX diperbarui';
+    });
 
     function deg2num(lat, lon, z) {
       const latRad = lat * Math.PI / 180;
@@ -468,7 +518,7 @@
 
     async function updateCacheStats() {
       const total = await countCachedTiles();
-      document.getElementById('progText').textContent = `Cache: ${total} tile tersimpan di browser (bisa dibuka berulang tanpa download ulang)`;
+      document.getElementById('progText').textContent = `Cache: ${total} tile tersimpan di browser`;
     }
 
     document.getElementById('areaPreset').addEventListener('change', () => {
@@ -494,8 +544,7 @@
           for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) jobs.push({ z, x, y });
         }
       }
-
-      if (jobs.length > 2500 && !confirm(`Area ini berisi ~${jobs.length} tile. Lanjut download bertahap?`)) return;
+      if (jobs.length > 2500 && !confirm(`Area ini berisi ~${jobs.length} tile. Lanjut download?`)) return;
 
       cancelDownload = false;
       document.getElementById('btnDownload').disabled = true;
@@ -518,12 +567,12 @@
         done++;
         const pct = Math.round((done / jobs.length) * 100);
         document.getElementById('progFill').style.width = `${pct}%`;
-        document.getElementById('progText').textContent = `Download ${done}/${jobs.length} (${pct}%) • Cache hit: ${hits}`;
+        document.getElementById('progText').textContent = `Download ${done}/${jobs.length} (${pct}%) • Hit: ${hits}`;
       }
 
       document.getElementById('btnDownload').disabled = false;
       document.getElementById('btnStop').disabled = true;
-      document.getElementById('status').textContent = cancelDownload ? 'Download dibatalkan' : 'Area tersimpan di cache';
+      document.getElementById('status').textContent = cancelDownload ? 'Download dibatalkan' : 'Cache selesai';
       updateCacheStats();
     });
 
@@ -534,11 +583,11 @@
       const f = e.target.files?.[0];
       if (!f) return;
       if (f.name.toLowerCase().endsWith('.pdf')) {
-        document.getElementById('status').textContent = 'File .pdf bukan GPX. Pilih file .gpx asli.';
+        document.getElementById('status').textContent = 'File .pdf bukan GPX.';
         return;
       }
-      const text = await f.text();
-      applyGpxText(text, f.name);
+      applyGpxText(await f.text(), f.name);
+      closeHudOnMobile();
     });
 
     document.getElementById('btnClearGpx').addEventListener('click', () => {
@@ -546,12 +595,12 @@
       gpxData = { waypoints: [], segments: [] };
       document.getElementById('gpxFolderSelect').value = '';
       renderGpxOverlay(false);
-      document.getElementById('status').textContent = 'GPX dihapus • Peta bersih';
+      document.getElementById('status').textContent = 'GPX dihapus';
     });
 
     document.getElementById('btnExportGpx').addEventListener('click', () => {
       if (!currentGpxRaw) {
-        document.getElementById('status').textContent = 'Tidak ada GPX aktif untuk di-export.';
+        document.getElementById('status').textContent = 'Tidak ada GPX aktif.';
         return;
       }
       const blob = new Blob([currentGpxRaw], { type: 'application/gpx+xml' });
@@ -561,23 +610,27 @@
       a.click();
     });
 
-    document.getElementById('btnFocusGps').addEventListener('click', () => {
+    function toggleGps() {
       const btn = document.getElementById('btnFocusGps');
+      const quick = document.getElementById('btnQuickGps');
+
       if (gpsWatchId !== null) {
         navigator.geolocation.clearWatch(gpsWatchId);
         gpsWatchId = null;
         btn.classList.remove('gps-on');
+        quick.classList.remove('gps-on');
         btn.textContent = 'Fokus GPS';
-        document.getElementById('status').textContent = 'GPS live dimatikan';
+        document.getElementById('status').textContent = 'GPS off';
         return;
       }
       if (!navigator.geolocation) {
-        document.getElementById('status').textContent = 'Browser tidak mendukung Geolocation.';
+        document.getElementById('status').textContent = 'Geolocation tidak didukung.';
         return;
       }
       btn.classList.add('gps-on');
+      quick.classList.add('gps-on');
       btn.textContent = 'GPS Live: ON';
-      document.getElementById('status').textContent = 'Mencari posisi GPS live...';
+      document.getElementById('status').textContent = 'Mencari GPS...';
 
       gpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
@@ -598,11 +651,11 @@
             gpsAccuracyCircle.setLatLng(latlng).setRadius(accuracy || 20);
           }
           map.setView(latlng, Math.max(map.getZoom(), 15), { animate: true });
-          document.getElementById('status').textContent =
-            `GPS Live: ${lat.toFixed(5)}, ${lon.toFixed(5)} (±${Math.round(accuracy || 0)}m)`;
+          document.getElementById('status').textContent = `GPS ${lat.toFixed(4)}, ${lon.toFixed(4)} (±${Math.round(accuracy || 0)}m)`;
         },
         (err) => {
           btn.classList.remove('gps-on');
+          quick.classList.remove('gps-on');
           btn.textContent = 'Fokus GPS';
           navigator.geolocation.clearWatch(gpsWatchId);
           gpsWatchId = null;
@@ -610,10 +663,13 @@
         },
         { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
       );
-    });
+    }
+
+    document.getElementById('btnFocusGps').addEventListener('click', toggleGps);
+    document.getElementById('btnQuickGps').addEventListener('click', toggleGps);
 
     document.getElementById('btnClearCache').addEventListener('click', async () => {
-      if (!confirm('Hapus semua tile yang sudah di-cache?')) return;
+      if (!confirm('Hapus semua tile cache?')) return;
       await clearCachedTiles();
       document.getElementById('progFill').style.width = '0%';
       updateCacheStats();
