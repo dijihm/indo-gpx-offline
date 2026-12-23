@@ -107,6 +107,7 @@
     <div class="field">
       <span>Jalur Aktif</span>
       <div style="display:flex;gap:6px;">
+        <button id="btnAllTracks" type="button" style="display:none;">Semua</button>
         <button id="btnClearGpx" class="amber" type="button">Hapus</button>
         <button id="btnExportGpx" type="button">Export</button>
       </div>
@@ -170,10 +171,10 @@
 
     const FALLBACK_GPX_FILES = [
       'andong-gpx.gpx', 'argopuro-gpx.gpx', 'arjuno-welirang-gpx.gpx',
-      'bismo-gpx.gpx', 'butak-gpx.gpx', 'kelud-gpx.gpx', 'kembang-gpx.gpx',
-      'lawu-gpx.gpx', 'merapi-gpx.gpx', 'merbabu-gpx.gpx', 'prau-gpx.gpx',
-      'rinjani-gpx.gpx', 'sindoro-gpx.gpx', 'slamet-gpx.gpx', 'sumbing-gpx.gpx',
-      'telomoyo-gpx.gpx', 'ungaran-gpx.gpx'
+      'bismo-gpx.gpx', 'butak-gpx.gpx', 'ceremai-gpx.gpx', 'kelud-gpx.gpx',
+      'kembang-gpx.gpx', 'lawu-gpx.gpx', 'merapi-gpx.gpx', 'merbabu-gpx.gpx',
+      'prau-gpx.gpx', 'rinjani-gpx.gpx', 'sindoro-gpx.gpx', 'slamet-gpx.gpx',
+      'sumbing-gpx.gpx', 'telomoyo-gpx.gpx', 'ungaran-gpx.gpx'
     ];
 
     const PRESETS = {
@@ -329,10 +330,20 @@
     let previewRect = null;
     let currentGpxRaw = '';
     let gpxData = { waypoints: [], segments: [] };
+    let selectedSegIdx = null;
 
     let gpsWatchId = null;
     let gpsMarker = null;
     let gpsAccuracyCircle = null;
+
+    map.on('click', () => {
+      if (selectedSegIdx !== null) {
+        selectedSegIdx = null;
+        document.getElementById('btnAllTracks').style.display = 'none';
+        renderGpxOverlay(false);
+        document.getElementById('status').textContent = 'Menampilkan semua jalur';
+      }
+    });
 
     function parseGpx(xmlText) {
       if (!xmlText || !xmlText.trim()) return { waypoints: [], segments: [] };
@@ -394,15 +405,39 @@
     function renderGpxOverlay(fit = false) {
       gpxLayer.clearLayers();
       const boundsPts = [];
+      const segments = gpxData.segments || [];
 
-      (gpxData.segments || []).forEach((seg, segIdx) => {
+      segments.forEach((seg, segIdx) => {
+        if (selectedSegIdx !== null && selectedSegIdx !== segIdx) return;
+
         const pts = seg.pts || seg;
         if (!pts.length) return;
         const color = TRACK_COLORS[segIdx % TRACK_COLORS.length];
         const latlngs = pts.map(p => [p.lat, p.lon]);
 
-        L.polyline(latlngs, { color: '#0f172a', weight: 6, opacity: 0.45 }).addTo(gpxLayer);
-        L.polyline(latlngs, { color, weight: 3.5, opacity: 0.95 }).addTo(gpxLayer);
+        const bgLine = L.polyline(latlngs, {
+          color: '#0f172a',
+          weight: selectedSegIdx === segIdx ? 8 : 6,
+          opacity: 0.45
+        }).addTo(gpxLayer);
+
+        const fgLine = L.polyline(latlngs, {
+          color,
+          weight: selectedSegIdx === segIdx ? 4.5 : 3.5,
+          opacity: 0.95
+        }).addTo(gpxLayer);
+
+        const selectThisTrack = (e) => {
+          L.DomEvent.stopPropagation(e);
+          selectedSegIdx = segIdx;
+          document.getElementById('btnAllTracks').style.display = 'block';
+          renderGpxOverlay(true);
+          const posCount = (seg.waypoints || []).length;
+          document.getElementById('status').textContent = `Fokus: ${seg.name || `Jalur ${segIdx + 1}`} • ${posCount} pos`;
+        };
+
+        bgLine.on('click', selectThisTrack);
+        fgLine.on('click', selectThisTrack);
         boundsPts.push(...latlngs);
 
         (seg.waypoints || []).forEach((w, posIdx) => {
@@ -419,21 +454,25 @@
         });
       });
 
-      (gpxData.waypoints || []).forEach((w) => {
-        const m = L.circleMarker([w.lat, w.lon], {
-          radius: 5.5, color: '#0f172a', weight: 2, fillColor: '#facc15', fillOpacity: 1
+      if (selectedSegIdx === null) {
+        (gpxData.waypoints || []).forEach((w) => {
+          const m = L.circleMarker([w.lat, w.lon], {
+            radius: 5.5, color: '#0f172a', weight: 2, fillColor: '#facc15', fillOpacity: 1
+          });
+          const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
+          m.bindTooltip(`${w.name}${eleTxt}`, {
+            permanent: true, direction: 'right', offset: [10, -2], className: 'pos-label'
+          }).addTo(gpxLayer);
+          boundsPts.push([w.lat, w.lon]);
         });
-        const eleTxt = w.ele ? ` (${Math.round(w.ele)}m)` : '';
-        m.bindTooltip(`${w.name}${eleTxt}`, {
-          permanent: true, direction: 'right', offset: [10, -2], className: 'pos-label'
-        }).addTo(gpxLayer);
-        boundsPts.push([w.lat, w.lon]);
-      });
+      }
 
       if (fit && boundsPts.length) map.fitBounds(boundsPts, { padding: [50, 50] });
     }
 
     function applyGpxText(text, label) {
+      selectedSegIdx = null;
+      document.getElementById('btnAllTracks').style.display = 'none';
       currentGpxRaw = text;
       gpxData = parseGpx(text);
       renderGpxOverlay(true);
@@ -590,7 +629,16 @@
       closeHudOnMobile();
     });
 
+    document.getElementById('btnAllTracks').addEventListener('click', () => {
+      selectedSegIdx = null;
+      document.getElementById('btnAllTracks').style.display = 'none';
+      renderGpxOverlay(true);
+      document.getElementById('status').textContent = 'Menampilkan semua jalur';
+    });
+
     document.getElementById('btnClearGpx').addEventListener('click', () => {
+      selectedSegIdx = null;
+      document.getElementById('btnAllTracks').style.display = 'none';
       currentGpxRaw = '';
       gpxData = { waypoints: [], segments: [] };
       document.getElementById('gpxFolderSelect').value = '';
@@ -598,16 +646,49 @@
       document.getElementById('status').textContent = 'GPX dihapus';
     });
 
+    function escapeXml(str) {
+      return String(str || '').replace(/[<>&'"]/g, c => ({
+        '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;'
+      }[c]));
+    }
+
+    function buildSingleSegmentGpx(seg) {
+      const wpts = (seg.waypoints || []).map(w =>
+        `  <wpt lat="${w.lat}" lon="${w.lon}">${w.ele ? `<ele>${w.ele}</ele>` : ''}<name>${escapeXml(w.name)}</name></wpt>`
+      ).join('\n');
+
+      const trkpts = (seg.pts || []).map(p =>
+        `      <trkpt lat="${p.lat}" lon="${p.lon}">${p.ele ? `<ele>${p.ele}</ele>` : ''}</trkpt>`
+      ).join('\n');
+
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Indo GPX Offline">\n${wpts ? wpts + '\n' : ''}  <trk>\n    <name>${escapeXml(seg.name || 'Jalur')}</name>\n    <trkseg>\n${trkpts}\n    </trkseg>\n  </trk>\n</gpx>\n`;
+    }
+
     document.getElementById('btnExportGpx').addEventListener('click', () => {
-      if (!currentGpxRaw) {
+      if (!currentGpxRaw && !gpxData.segments.length) {
         document.getElementById('status').textContent = 'Tidak ada GPX aktif.';
         return;
       }
-      const blob = new Blob([currentGpxRaw], { type: 'application/gpx+xml' });
+
+      let xml = currentGpxRaw;
+      let filename = document.getElementById('gpxFolderSelect').value || 'jalur-export.gpx';
+
+      if (selectedSegIdx !== null && gpxData.segments[selectedSegIdx]) {
+        const seg = gpxData.segments[selectedSegIdx];
+        xml = buildSingleSegmentGpx(seg);
+        const slug = (seg.name || `jalur-${selectedSegIdx + 1}`)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+        filename = `${slug || 'jalur'}.gpx`;
+      }
+
+      const blob = new Blob([xml], { type: 'application/gpx+xml' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = document.getElementById('gpxFolderSelect').value || 'jalur-export.gpx';
+      a.download = filename;
       a.click();
+      URL.revokeObjectURL(a.href);
     });
 
     function toggleGps() {
